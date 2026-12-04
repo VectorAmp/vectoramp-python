@@ -24,6 +24,31 @@ from .transport import BaseTransport
 _DATASET_PATH = re.compile(r"^/datasets/([^/]+)(?:/(search|insert|stats|optimize|index-status))?$")
 
 
+_SECURITY_INPUTS = frozenset(
+    [
+        "security_scope_key",
+        "security_scope_keys",
+        "security_scope",
+        "authorization_context",
+        "access_mode",
+        "securityScopeKey",
+        "securityScopeKeys",
+        "securityScope",
+        "authorizationContext",
+        "accessMode",
+    ]
+)
+
+
+def _reject_security_inputs(value: Mapping[str, Any]) -> None:
+    if _SECURITY_INPUTS.intersection(value):
+        raise APIError(
+            501,
+            "RBAC and security scopes are not supported in embedded mode; "
+            "use hosted or full self-hosted SABLE",
+        )
+
+
 class EmbeddedTransport(BaseTransport):
     """Route the SDK dataset API to local, in-process SABLE datasets."""
 
@@ -45,6 +70,8 @@ class EmbeddedTransport(BaseTransport):
         headers: Optional[Mapping[str, str]] = None,
     ) -> Any:
         del headers
+        if isinstance(json_body, Mapping):
+            _reject_security_inputs(json_body)
         method = method.upper()
         if path == "/datasets":
             if method == "POST":
@@ -160,6 +187,7 @@ class EmbeddedTransport(BaseTransport):
         values = []
         metadata = []
         for record in vectors:
+            _reject_security_inputs(record)
             vector_id = record.get("id")
             if not isinstance(vector_id, int) or isinstance(vector_id, bool) or vector_id < 0:
                 raise APIError(400, "embedded vector ids must be non-negative integers")
