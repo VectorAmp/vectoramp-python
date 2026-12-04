@@ -245,9 +245,7 @@ def test_embedded_delete_retains_catalog_when_storage_removal_fails(tmp_path, mo
         SimpleNamespace(SableDataset=FakeDataset, SableFilter=FakeFilter),
     )
     transport = EmbeddedTransport(tmp_path)
-    dataset = transport.request(
-        "POST", "/datasets", json_body={"name": "docs", "dimension": 3}
-    )
+    dataset = transport.request("POST", "/datasets", json_body={"name": "docs", "dimension": 3})
 
     def fail_removal(_path) -> None:
         raise PermissionError("storage is read-only")
@@ -256,3 +254,30 @@ def test_embedded_delete_retains_catalog_when_storage_removal_fails(tmp_path, mo
     with pytest.raises(PermissionError, match="read-only"):
         transport.request("DELETE", f"/datasets/{dataset['id']}")
     assert transport.request("GET", f"/datasets/{dataset['id']}")["name"] == "docs"
+
+
+@pytest.mark.parametrize("field", ["security_scope_key", "securityScopeKey"])
+@pytest.mark.parametrize("scope", ["tenant-acme", "", None])
+def test_embedded_rejects_scoped_batch_before_any_insert(tmp_path, monkeypatch, field, scope):
+    FakeDataset.saved.clear()
+    monkeypatch.setitem(
+        sys.modules,
+        "vectoramp_sable",
+        SimpleNamespace(SableDataset=FakeDataset, SableFilter=FakeFilter),
+    )
+    client = VectorAmp.embedded(tmp_path)
+    dataset = client.datasets.create(name="docs", dim=3)
+    with pytest.raises(APIError, match="RBAC and security scopes are not supported"):
+        dataset.insert(
+            [{"id": 1, "values": [1, 0, 0]}, {"id": 2, "values": [0, 1, 0], field: scope}]
+        )
+    assert client.datasets.stats(dataset.id)["vector_count"] == 0
+    client.close()
+
+
+@pytest.mark.parametrize("field", ["security_scope", "authorization_context", "access_mode"])
+def test_embedded_rejects_security_configuration_before_catalog_mutation(tmp_path, field):
+    transport = EmbeddedTransport(tmp_path)
+    with pytest.raises(APIError, match="RBAC and security scopes are not supported"):
+        transport.request("POST", "/datasets", json_body={"name": "scoped", "dim": 3, field: {}})
+    assert transport.request("GET", "/datasets")["total"] == 0
